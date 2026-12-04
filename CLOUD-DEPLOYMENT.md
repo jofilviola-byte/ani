@@ -1,13 +1,9 @@
-# ANI Cloud Edition — Railway, no Supabase
-
-1. Extract the ZIP. Upload the extracted files (including railway.json and Dockerfile) to a private GitHub repository. Never upload your database, secrets or backups.
-2. In Railway, create a project from that repository. Select the service and attach a persistent volume mounted at `/data` BEFORE registering accounts. Use one replica only. Railway hosting/volumes may cost money.
-3. In service Variables set `ANI_DB=/data/ani.db`, `ANI_HOST=0.0.0.0`, `ANI_HTTPS=1`, `ANI_BACKUP_DIR=/data/backups`. Railway supplies PORT; do not override it unless necessary. Docker defaults already set the first three. Do not enable ANI_TRUST_PROXY without verifying the proxy strips spoofed headers.
-4. Deploy. Health check `/healthz` should return {"ok":true}. In Settings > Networking generate a public domain. Open its HTTPS URL, register and test saving a farm. Redeploy and verify the record persists. Test GPS on your phone and grant location permission. The map needs internet and compatible WebGL.
-5. Existing data: use ANI's JSON export and restore after creating a new account (records only, not passwords; restore appends). For a complete database migration, arrange a secure volume transfer while the old server is stopped; never commit ani.db to GitHub.
-
-Optional variables: OPENAI_API_KEY, ANI_AI_MODEL, ANI_PRICE_FEED, ANI_SMTP_HOST, ANI_SMTP_PORT, ANI_SMTP_FROM, ANI_SMTP_USER, ANI_SMTP_PASSWORD. SMTP availability depends on hosting plan/network. See README for existing feature limitations.
-
-Local use: python app.py (defaults to localhost and non-secure cookies unless environment variables override them). Docker cloud configuration uses Secure cookies and requires HTTPS. Do not expose the local HTTP server directly to the internet.
-
-SQLite backups are written daily to /data/backups on the same volume; they are not disaster recovery. Export off-volume backups regularly. One instance only; no horizontal scaling. This is a pilot deployment, not a security-audited production service. Existing partial translations, push notifications and external integrations remain unchanged. GPS tracks device position, not live satellite imagery.
+# ANI — Railway + Supabase
+1. Reset any exposed database password in Supabase. Copy the Session pooler URI with the new URL-encoded password.
+2. Back up the old Railway /data/ani.db before replacing the service. Stop writes during migration. Keep the old volume until verified.
+3. Upload these files to the existing private GitHub repository. Set Railway DATABASE_URL to the Supabase URI, ANI_HOST=0.0.0.0 and ANI_HTTPS=1. Keep existing SMTP, AI and price-feed settings. No database credentials belong in Vercel frontend or GitHub.
+4. For existing accounts/data, before allowing new registrations, run locally: pip install -r requirements.txt; set DATABASE_URL securely in your shell; python migrate_sqlite.py path/to/ani.db. Target must be empty. The script preserves IDs, password hashes, sessions and records. Use a consistent offline SQLite copy. No database file was supplied with this ZIP.
+5. Deploy Railway. /healthz should return {"ok":true}. Test registration/login, record creation/edit/deletion and persistence after redeploy. Existing frontend files are unchanged; preserve your existing same-origin routing/proxy. This ZIP does not include Vercel configuration.
+6. Tables are created in the private ani schema; view them by selecting ani in Supabase Table Editor. RLS is enabled without public policies; backend connects as the database owner and retains existing per-user authorization. Do not expose this schema through the public API. This is not Supabase Auth.
+7. Local SQLite daily backups are removed. Configure Supabase backups or secure offsite pg_dump exports according to your plan. Do not delete the old database until migration is verified.
+Local: install requirements, set DATABASE_URL, run python app.py. Never commit credentials. Live database connectivity has not been tested.
