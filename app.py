@@ -67,7 +67,7 @@ class Handler(BaseHTTPRequestHandler):
     with db() as c: c.execute("SELECT 1").fetchone()
     return self.send({"ok":True})
    except psycopg.Error: return self.send({"ok":False},503)
-  if self.path in ("/sw.js","/manifest.json","/upgrade.js","/map.js","/icon.svg"):
+  if self.path in ("/sw.js","/manifest.json","/upgrade.js","/map.js","/weather.js","/icon.svg"):
    b=(ROOT/self.path[1:]).read_bytes(); self.send_response(200); self.send_header("Content-Type","application/javascript" if self.path.endswith("js") else "image/svg+xml" if self.path.endswith("svg") else "application/manifest+json"); self.send_header("Content-Length",str(len(b))); self.end_headers(); self.wfile.write(b); return
   if self.path=='/':
    b=(ROOT/'index.html').read_bytes(); self.send_response(200); self.send_header('Content-Type','text/html; charset=utf-8'); self.send_header('Content-Length',str(len(b))); self.end_headers(); self.wfile.write(b); return
