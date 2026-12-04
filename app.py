@@ -136,14 +136,52 @@ class Handler(BaseHTTPRequestHandler):
     if p=='/api/profile':
      name=v['name'].strip(); assert 0<len(name)<=100; c.execute('UPDATE users SET name=%s WHERE id=%s',(name,u['id']))
     elif p=='/api/diagnose':
-     import urllib.request, base64
-     key=os.environ.get('OPENAI_API_KEY')
+     import urllib.request, urllib.error, http.client
+     key=os.environ.get('OPENAI_API_KEY', '').strip()
      if not key:return self.send({'error':'Configure OPENAI_API_KEY on the server first'},503)
      photo=v['photo']; assert re.fullmatch(r'data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+',photo)
-     payload={'model':os.environ.get('ANI_AI_MODEL','gpt-4.1-mini'),'messages':[{'role':'user','content':[{'type':'text','text':'Describe visible crop symptoms, possible causes, uncertainty, and safe next steps. Do not give pesticide dosages. Recommend local agricultural expert confirmation.'},{'type':'image_url','image_url':{'url':photo}}]}],'max_tokens':600}
+     payload={'model':(os.environ.get('ANI_AI_MODEL','').strip() or 'gpt-4.1-mini'),'messages':[{'role':'user','content':[{'type':'text','text':'Describe visible crop symptoms, possible causes, uncertainty, and safe next steps. Do not give pesticide dosages. Recommend local agricultural expert confirmation.'},{'type':'image_url','image_url':{'url':photo}}]}],'max_completion_tokens':600}
+     req=urllib.request.Request('https://api.openai.com/v1/chat/completions',json.dumps(payload).encode(),{'Authorization':'Bearer '+key,'Content-Type':'application/json'})
      try:
-      req=urllib.request.Request('https://api.openai.com/v1/chat/completions',json.dumps(payload).encode(),{'Authorization':'Bearer '+key,'Content-Type':'application/json'}); result=json.load(urllib.request.urlopen(req,timeout=45)); return self.send({'text':result['choices'][0]['message']['content']})
-     except Exception:return self.send({'error':'AI provider unavailable or configuration invalid'},502)
+      with urllib.request.urlopen(req,timeout=45) as response:
+       result=json.load(response)
+      assessment=result['choices'][0]['message']['content']
+      if not isinstance(assessment,str) or not assessment.strip():
+       raise ValueError('empty assessment')
+     except urllib.error.HTTPError as exc:
+      try:
+       error=json.loads(exc.read(16384)).get('error',{})
+       code=error.get('code') or error.get('type')
+      except (ValueError, AttributeError, OSError, http.client.HTTPException):
+       code=None
+      finally:
+       exc.close()
+      known={'insufficient_quota','rate_limit_exceeded','invalid_api_key','model_not_found','invalid_image','invalid_image_format','invalid_image_url','unsupported_parameter','invalid_request_error'}
+      code=code if isinstance(code,str) and code in known else 'unclassified'
+      self.log_error('Crop Doctor: provider HTTP %s code=%s',exc.code,code)
+      if code=='insufficient_quota':
+       message='Crop Doctor has no API quota available. The farm administrator should check OpenAI API billing and limits.'
+      elif exc.code==401:
+       message='OpenAI rejected the server API key. Check OPENAI_API_KEY in Railway.'
+      elif exc.code in (403,404) or code=='model_not_found':
+       message='OpenAI denied access to the requested resource. Check the API project permissions and ANI_AI_MODEL.'
+      elif exc.code==429:
+       message='OpenAI is limiting requests. Try again later or check the API project limits.'
+      elif code in ('invalid_image','invalid_image_format','invalid_image_url'):
+       message='OpenAI could not read this photo. Try a different JPEG, PNG, or WebP image.'
+      elif exc.code==400:
+       message='OpenAI rejected the assessment request. Check the photo format and configured vision model.'
+      else:
+       message='OpenAI could not complete the assessment. Try again later.'
+      return self.send({'error':message},502)
+     except (TimeoutError,urllib.error.URLError,OSError,http.client.HTTPException) as exc:
+      timeout=isinstance(getattr(exc,'reason',exc),TimeoutError)
+      self.log_error('Crop Doctor: %s','provider timeout' if timeout else 'provider connection failed')
+      return self.send({'error':'Crop Doctor timed out. Try again.' if timeout else 'Crop Doctor could not reach OpenAI. Try again later.'},504 if timeout else 502)
+     except (ValueError,KeyError,IndexError,TypeError):
+      self.log_error('Crop Doctor: invalid provider response')
+      return self.send({'error':'OpenAI returned no usable assessment. Try again.'},502)
+     return self.send({'text':assessment})
     elif p=='/api/save':
      kind=v['kind']; data=json.dumps(validate(kind,v['data'])); rid=v.get('id'); key=v.get('mutation'); old=c.execute('SELECT result FROM mutations WHERE uid=%s AND key=%s',(u['id'],key)).fetchone() if key else None
      if old:return self.send(json.loads(old['result']))
